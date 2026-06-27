@@ -1,0 +1,30 @@
+name = "portfolio-telegram-bot"
+main = "src/worker.js"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+# Lets us `import KNOWLEDGE from "../knowledge.txt"` directly as a string.
+[[rules]]
+type = "Text"
+globs = ["**/*.txt"]
+fallthrough = true
+
+# Free-tier D1 database, isolated from the portfolio site's DB.
+# Create with: npx wrangler d1 create bot-db
+# Then paste the returned database_id below.
+[[d1_databases]]
+binding = "DB"
+database_name = "bot-db"
+database_id = "f4e034e3-844d-4a09-9995-bc71d9210f0e"
+
+# Free-tier KV, used for rate limiting + per-chat ephemeral state (e.g. /reset confirmation).
+# Create with: npx wrangler kv namespace create BOT_KV
+[[kv_namespaces]]
+binding = "BOT_KV"
+id = "b4125ffa3afa4271ad5deef14f5ab989"
+
+# Secrets (NOT put here — set via `npx wrangler secret put NAME`):
+#   TELEGRAM_BOT_TOKEN
+#   GEMINI_API_KEY
+#   ADMIN_CHAT_ID
+#   WEBHOOK_SECRET

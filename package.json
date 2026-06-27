@@ -1,0 +1,19 @@
+{
+  "name": "portfolio-telegram-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail",
+    "db:migrate:local": "wrangler d1 execute bot-db --local --file=migrations/0001_init.sql && wrangler d1 execute bot-db --local --file=migrations/0002_add_language_pref.sql",
+    "db:migrate:remote": "wrangler d1 execute bot-db --remote --file=migrations/0001_init.sql && wrangler d1 execute bot-db --remote --file=migrations/0002_add_language_pref.sql",
+    "set-webhook": "node scripts/set-webhook.js",
+    "delete-webhook": "node scripts/delete-webhook.js",
+    "push-knowledge": "node scripts/push-knowledge.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
