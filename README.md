@@ -1,17 +1,52 @@
 # Portfolio Telegram Bot — Deployment Guide
 
-A standalone Cloudflare Worker that runs your Gemini-powered assistant as a
-Telegram bot. Fully separate from the portfolio site's codebase/DB — own D1,
-own KV, own deploy. $0 cost on Cloudflare's free tier for any realistic
-personal-bot volume.
+A standalone Cloudflare Worker running your Gemini-powered assistant as a
+Telegram bot. Persian-default / English-fallback, with voice-in and
+voice-out support. Own D1, own KV, own deploy — separate from the portfolio
+site's codebase.
+
+## What's new in this version
+
+- **Persian-default language**: replies default to Persian; switches to
+  English only when the user is clearly writing in English. No other
+  languages are supported — see knowledge.txt's LANGUAGE RULE section.
+- **Dual-purpose framing**: the bot can mention it's itself a demo of the
+  kind of AI bot Sepehr builds for clients (see knowledge.txt's DEMO RULE).
+- **Voice messages**: if a user sends a voice note, the bot transcribes +
+  understands it via Gemini (free), then replies with a spoken voice note
+  via ElevenLabs. If the user types, the bot replies with text — matched
+  to whatever the user sent.
 
 ## Prerequisites
 
 - Node.js 18+ installed locally
-- A Cloudflare account (free) — sign up at https://dash.cloudflare.com/sign-up
-- A Telegram bot token from @BotFather (see main chat answer for steps)
+- A Cloudflare account (free)
+- A Telegram bot token from @BotFather
 - Your Gemini API key (https://aistudio.google.com/apikey — free tier)
 - Your own numeric Telegram chat ID (from @userinfobot)
+- **New: a free ElevenLabs account** (https://elevenlabs.io — no credit
+  card needed for the free tier)
+
+## ⚠️ Important caveat on voice replies (read before relying on this)
+
+True $0 text-to-speech doesn't exist as a programmatic API right now.
+ElevenLabs' free tier is genuinely free (no card, ~10,000 characters/month)
+but has two real limits worth knowing upfront:
+
+1. **It's capped.** ~10,000 characters/month, which is roughly 60–100 short
+   voice replies depending on length. The bot caps every reply sent to TTS
+   at 500 characters to stretch this as far as possible, but heavy voice
+   usage will hit the ceiling.
+2. **Free tier output isn't licensed for commercial use** and requires
+   ElevenLabs attribution per their terms. Since this bot represents a
+   paid freelance business, this is worth knowing now. ElevenLabs' Starter
+   tier ($5/month) removes this restriction if it matters to you — nothing
+   in the code needs to change either way, just upgrade the account.
+
+If text-only voice transcription (bot understands voice, replies in text)
+is enough for now, you can skip creating an ElevenLabs account entirely —
+the bot already gracefully falls back to a text reply if
+`ELEVENLABS_API_KEY` isn't set.
 
 ## 1. Install dependencies
 
@@ -19,15 +54,11 @@ personal-bot volume.
 npm install
 ```
 
-This pulls in `wrangler`, Cloudflare's CLI — the only dependency.
-
 ## 2. Authenticate wrangler with Cloudflare
 
 ```bash
 npx wrangler login
 ```
-
-Opens a browser to authorize. One-time.
 
 ## 3. Create the D1 database
 
@@ -35,16 +66,7 @@ Opens a browser to authorize. One-time.
 npx wrangler d1 create bot-db
 ```
 
-This prints output like:
-
-```toml
-[[d1_databases]]
-binding = "DB"
-database_name = "bot-db"
-database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-```
-
-Copy that `database_id` value into `wrangler.toml`, replacing `YOUR_BOT_DB_ID`.
+Copy the printed `database_id` into `wrangler.toml`, replacing `YOUR_BOT_DB_ID`.
 
 ## 4. Create the KV namespace
 
@@ -52,193 +74,83 @@ Copy that `database_id` value into `wrangler.toml`, replacing `YOUR_BOT_DB_ID`.
 npx wrangler kv namespace create BOT_KV
 ```
 
-Prints something like:
+Copy the printed `id` into `wrangler.toml`, replacing `YOUR_BOT_KV_ID`.
 
-```toml
-[[kv_namespaces]]
-binding = "BOT_KV"
-id = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-```
+## 5. Run the database migration
 
-Copy that `id` into `wrangler.toml`, replacing `YOUR_BOT_KV_ID`.
-
-## 5. Run the database migrations
-
-Locally (for `wrangler dev` testing):
 ```bash
-npm run db:migrate:local
+npm run db:migrate:local   # for local wrangler dev testing
+npm run db:migrate:remote  # for the live deployed bot — this is the one that matters
 ```
 
-Remotely (for the live deployed bot — **this is the one that actually matters**):
-```bash
-npm run db:migrate:remote
-```
+## 6. Get an ElevenLabs API key (skip if not using voice replies)
 
-This runs `0001_init.sql` and `0002_add_language_pref.sql` in order. If you
-add more migration files later, append them to these two npm scripts in
-`package.json` in the same `&&`-chained style.
+1. Sign up free at https://elevenlabs.io (no credit card required).
+2. Go to your profile settings → API Keys → create one.
+3. Copy the key for the next step.
 
-## 6. Set secrets
-
-Never put these in `wrangler.toml` (it's typically committed to git). Use:
+## 7. Set secrets
 
 ```bash
 npx wrangler secret put TELEGRAM_BOT_TOKEN
-# paste the token from BotFather when prompted
-
 npx wrangler secret put GEMINI_API_KEY
-# paste your Gemini key when prompted
-
 npx wrangler secret put ADMIN_CHAT_ID
-# paste your numeric Telegram user ID (from @userinfobot)
-
 npx wrangler secret put WEBHOOK_SECRET
-# make up any random string, e.g. output of: openssl rand -hex 24
+# e.g. random value: openssl rand -hex 24
+
+npx wrangler secret put ELEVENLABS_API_KEY
+# skip this one if you're not using voice replies
 ```
 
-`WEBHOOK_SECRET` is a shared secret Telegram echoes back on every webhook
-call so randoms can't POST fake messages to your bot's public URL.
-
-## 7. Deploy
+## 8. Deploy
 
 ```bash
 npm run deploy
 ```
 
-Wrangler prints a URL like:
+Save the printed URL, e.g. `https://portfolio-telegram-bot.YOURSUBDOMAIN.workers.dev`.
 
-```
-https://portfolio-telegram-bot.YOURSUBDOMAIN.workers.dev
-```
-
-Save this — it's your Worker's public URL.
-
-## 8. Register the webhook with Telegram
-
-Export the same values as env vars in your terminal, then run the script:
+## 9. Register the webhook
 
 ```bash
 export TELEGRAM_BOT_TOKEN="123456789:AAH...xyz"
 export WORKER_URL="https://portfolio-telegram-bot.YOURSUBDOMAIN.workers.dev"
-export WEBHOOK_SECRET="the-same-random-string-from-step-6"
+export WEBHOOK_SECRET="the-same-random-string-from-step-7"
 
 npm run set-webhook
 ```
 
-You should see `{"ok":true,"result":true,"description":"Webhook was set"}`.
+## 10. Test it
 
-## 9. Test it
-
-Open Telegram, find your bot by its @username, send `/start`, then try a
-message in English, then one in Persian, then Armenian — confirm it mirrors
-the language each time.
+- Send `/start` — should reply bilingually (Persian first, English below).
+- Type a message in Persian — should reply in Persian.
+- Type a message in English — should reply in English.
+- Type a message in Armenian or Russian — should reply explaining it only
+  supports Persian and English.
+- Send a voice note — should reply with a voice note back (or text, if you
+  skipped the ElevenLabs key).
 
 ## Debugging
 
-Watch live logs while testing:
 ```bash
 npm run tail
 ```
 
-If something seems stuck, you can always tear down and re-set the webhook,
-or temporarily delete it to inspect with `getWebhookInfo`:
-```bash
-curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"
-```
-
 ## Updating the knowledge base
 
-Edit `knowledge.txt`, then redeploy:
-```bash
-npm run deploy
-```
-No need to touch the webhook again — same URL, just new code/text bundled in.
+Edit `knowledge.txt`, then `npm run deploy`. No need to touch the webhook again.
 
-## Cost reality check (why this is $0)
+## Cost reality check
 
-- Cloudflare Workers free tier: 100,000 requests/day, 10ms CPU time/request —
-  a personal bot won't get remotely close to this.
-- D1 free tier: 5GB storage, 5M rows read/day, 100K rows written/day.
-- KV free tier: 100K reads/day, 1K writes/day (rate-limit counters are cheap
-  writes — well within range for personal traffic).
-- Gemini API free tier (`gemini-2.5-flash` / `gemini-2.0-flash`): generous
-  free quota per Google AI Studio's published limits — check current limits
-  at https://ai.google.dev/gemini-api/docs/rate-limits since they do change.
-- Telegram Bot API: entirely free, no tiers, no limits beyond basic abuse
-  prevention.
+- Cloudflare Workers, D1, KV: free tier, well within personal-bot volume.
+- Gemini API (text + voice-in via `gemini-2.5-flash`): free tier with daily
+  request limits — see https://ai.google.dev/gemini-api/docs/rate-limits
+  for current numbers, they change.
+- ElevenLabs (voice-out only): free tier, ~10,000 chars/month, no card —
+  see the caveat above about commercial-use licensing.
+- Telegram Bot API: entirely free.
 
-The only thing that could ever cost money is exceeding Gemini's free quota
-under heavy load — the per-chat rate limiter in `rate-limit.js` (20
-messages/hour/chat by default) exists specifically to keep you inside it.
-
-## Feature guide
-
-### Editing knowledge without redeploying
-
-The bot checks Cloudflare KV first (`knowledge:current`), and only falls back
-to the bundled `knowledge.txt` if nothing's been set there. Two ways to edit:
-
-**From your terminal** (recommended — proper editor, version control):
-```bash
-# edit knowledge.txt locally, then:
-npm run push-knowledge
-```
-Takes effect on the very next message — no `wrangler deploy` needed.
-
-**From Telegram itself** (you, as admin, only — quick fixes on the go):
-```
-/setknowledge <entire new knowledge text>
-```
-and to revert to the bundled file:
-```
-/resetknowledge
-```
-Both are restricted to `ADMIN_CHAT_ID` — anyone else gets "This command is
-restricted."
-
-Note: `/setknowledge` via Telegram is limited by Telegram's 4096-character
-message cap, so for anything beyond a quick tweak, use `npm run push-knowledge`
-instead.
-
-### Language: auto-detect + pinning
-
-Auto-detect already works for any message — the system prompt instructs
-Gemini to mirror whatever language the user just typed, every turn, no
-configuration needed. This isn't limited to two languages; it works for
-anything Gemini understands.
-
-If you want a user (or yourself, testing) to lock in one language regardless
-of what they type next, send `/language` — it shows inline buttons for
-English / Persian / Armenian, plus an "auto-detect" clear option. This is
-optional; most users will never need it since auto-detect just works.
-
-### Voice messages
-
-Send a voice note in Telegram and the bot:
-1. Downloads the `.ogg` audio via Telegram's `getFile` API
-2. Sends the raw audio bytes to Gemini as inline multimodal input (no
-   separate transcription service — Gemini transcribes and understands it
-   in the same call)
-3. Replies in text, in whatever language was spoken
-
-Two things to know:
-- Gemini's free tier does support audio input, but double-check current
-  per-request audio length/size limits at
-  https://ai.google.dev/gemini-api/docs/audio since these can change.
-- The bot stores `"[voice message]"` as a placeholder in conversation
-  history (not the actual transcript) since we don't separately capture the
-  transcribed text — this keeps history coherent without fabricating exact
-  wording. If you want literal transcripts saved, ask and we can extend
-  `askGeminiWithAudio` to return both the transcript and the reply.
-
-### Inline buttons
-
-Two examples are wired in: `/language` and `/budget`. Both follow the same
-pattern — send buttons, handle the tap via `callback_query`, update the
-message in place via `editMessageText` so the chat doesn't get cluttered
-with both the question and a separate confirmation message.
-
-To add your own button-driven flow (e.g. "Which service?" with options for
-Figma-to-code / automation / AI features), copy the `/budget` block in
-`worker.js` and the corresponding `if (data.startsWith("budget:"))` handler
-in `handleCallbackQuery` — same shape, new option list.
+The only realistic costs are (a) exceeding Gemini's free daily request
+quota under heavy load, or (b) exceeding ElevenLabs' monthly character
+quota if voice replies get heavy use. Both fail gracefully in this code
+(text fallback) rather than crashing.

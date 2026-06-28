@@ -2,6 +2,7 @@
 // endpoints you call — no SDK needed.
 
 const TELEGRAM_API = "https://api.telegram.org/bot";
+const TELEGRAM_FILE_API = "https://api.telegram.org/file/bot";
 
 export function telegramClient(token) {
   const base = `${TELEGRAM_API}${token}`;
@@ -34,39 +35,43 @@ export function telegramClient(token) {
         )
       );
     },
-    // extra.reply_markup = { inline_keyboard: [[{text, callback_data}], ...] }
-    sendMessageWithButtons(chatId, text, inlineKeyboard) {
-      return call("sendMessage", {
-        chat_id: chatId,
-        text,
-        parse_mode: "Markdown",
-        reply_markup: { inline_keyboard: inlineKeyboard },
-      });
-    },
-    // Acknowledge a button tap so Telegram stops showing the loading spinner
-    // on the button, optionally with a small toast (`text`).
-    answerCallbackQuery(callbackQueryId, text) {
-      return call("answerCallbackQuery", { callback_query_id: callbackQueryId, text });
-    },
-    // Edit the buttons/text of an existing message (e.g. after a tap, to
-    // show the selection was registered and remove the keyboard).
-    editMessageText(chatId, messageId, text, inlineKeyboard) {
-      return call("editMessageText", {
-        chat_id: chatId,
-        message_id: messageId,
-        text,
-        parse_mode: "Markdown",
-        ...(inlineKeyboard ? { reply_markup: { inline_keyboard: inlineKeyboard } } : {}),
-      });
-    },
     sendChatAction(chatId, action = "typing") {
       return call("sendChatAction", { chat_id: chatId, action });
     },
+
+    // NEW — resolves a Telegram file_id (from an incoming voice message)
+    // into a downloadable URL, so we can fetch the raw audio bytes.
     async getFileUrl(fileId) {
       const data = await call("getFile", { file_id: fileId });
       if (!data?.ok) return null;
-      return `https://api.telegram.org/file/bot${token}/${data.result.file_path}`;
+      return `${TELEGRAM_FILE_API}${token}/${data.result.file_path}`;
     },
+
+    // NEW — sends a voice reply. `format` is 'ogg' (native Telegram voice
+    // bubble, no transcoding needed) or 'mp3' (fallback — Telegram delivers
+    // it as a playable file attachment instead of a voice bubble, since
+    // Telegram's sendVoice technically expects OGG/Opus).
+    async sendVoice(chatId, audioBuffer, format = "ogg", caption) {
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      if (caption) form.append("caption", caption.slice(0, 1024));
+
+      if (format === "ogg") {
+        form.append("voice", new Blob([audioBuffer], { type: "audio/ogg" }), "reply.ogg");
+        const res = await fetch(`${base}/sendVoice`, { method: "POST", body: form });
+        const data = await res.json().catch(() => null);
+        if (!data?.ok) console.error("Telegram sendVoice error:", data);
+        return data;
+      }
+
+      // MP3 fallback: send as a generic audio file instead.
+      form.append("audio", new Blob([audioBuffer], { type: "audio/mpeg" }), "reply.mp3");
+      const res = await fetch(`${base}/sendAudio`, { method: "POST", body: form });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) console.error("Telegram sendAudio error:", data);
+      return data;
+    },
+
     setWebhook(url, secretToken) {
       return call("setWebhook", { url, secret_token: secretToken });
     },

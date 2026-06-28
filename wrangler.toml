@@ -17,7 +17,7 @@ binding = "DB"
 database_name = "bot-db"
 database_id = "f4e034e3-844d-4a09-9995-bc71d9210f0e"
 
-# Free-tier KV, used for rate limiting + per-chat ephemeral state (e.g. /reset confirmation).
+# Free-tier KV, used for rate limiting + per-chat ephemeral state.
 # Create with: npx wrangler kv namespace create BOT_KV
 [[kv_namespaces]]
 binding = "BOT_KV"
@@ -28,3 +28,5 @@ id = "b4125ffa3afa4271ad5deef14f5ab989"
 #   GEMINI_API_KEY
 #   ADMIN_CHAT_ID
 #   WEBHOOK_SECRET
+#   ELEVENLABS_API_KEY   (for voice replies, free tier, no card)
+#   ELEVENLABS_VOICE_ID  (optional — Voice Design voice_id; free API rejects library voices)

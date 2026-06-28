@@ -1,7 +1,8 @@
-// Same approach as the portfolio site's /api/chat: raw fetch to Gemini's
-// REST endpoint (no SDK), with model fallback in case one is unavailable.
+// Raw fetch to Gemini's REST endpoint (no SDK), with model fallback.
+// gemini-2.0-flash is included as a fallback but Google has scheduled it
+// for shutdown — gemini-2.5-flash is the primary target.
 
-const PREFERRED_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"];
+const PREFERRED_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"];
 
 function extractText(body) {
   const candidate = body?.candidates?.[0];
@@ -53,29 +54,43 @@ export async function askGemini(apiKey, systemPrompt, history, message) {
 }
 
 /**
- * Same as askGemini, but the latest user turn is a voice message instead of
- * text. Gemini transcribes and understands the audio in one call — no
- * separate speech-to-text service needed.
- * @param {ArrayBuffer} audioBytes
- * @param {string} mimeType - e.g. "audio/ogg"
+ * NEW — voice-in support. Same flow as askGemini, but the latest user turn
+ * is raw audio instead of text. Gemini 2.5 Flash accepts audio directly in
+ * the same free-tier request (no separate speech-to-text service needed) —
+ * it transcribes and understands the voice note in one call.
+ *
+ * @param {ArrayBuffer} audioBytes - raw bytes of the downloaded voice note
+ * @param {string} mimeType - Telegram voice notes are "audio/ogg"
+ * @returns {Promise<{ reply: string|null, transcript: string|null }>}
+ *   transcript is best-effort (asked for alongside the reply) so we can
+ *   store something readable in conversation history instead of "[voice]".
  */
 export async function askGeminiWithAudio(apiKey, systemPrompt, history, audioBytes, mimeType = "audio/ogg") {
   const base64Audio = arrayBufferToBase64(audioBytes);
+  const instructionWrapper =
+    "The user sent the voice message below. First, on a line starting with " +
+    "'TRANSCRIPT:', write a short transcript of what they said. Then on a new " +
+    "line starting with 'REPLY:', write your actual reply to them, following " +
+    "all your normal instructions (including the language rule).";
+
   const contents = [
     ...history,
     {
       role: "user",
-      parts: [
-        { inline_data: { mime_type: mimeType, data: base64Audio } },
-        {
-          text:
-            "(The user sent a voice message above. Listen to it, understand its content, " +
-            "and respond naturally in the same language they spoke.)",
-        },
-      ],
+      parts: [{ inline_data: { mime_type: mimeType, data: base64Audio } }, { text: instructionWrapper }],
     },
   ];
-  return callGemini(apiKey, systemPrompt, contents);
+
+  const raw = await callGemini(apiKey, systemPrompt, contents);
+  if (!raw) return { reply: null, transcript: null };
+
+  const transcriptMatch = raw.match(/TRANSCRIPT:\s*([\s\S]*?)\n+REPLY:/i);
+  const replyMatch = raw.match(/REPLY:\s*([\s\S]*)/i);
+
+  return {
+    transcript: transcriptMatch?.[1]?.trim() || null,
+    reply: replyMatch?.[1]?.trim() || raw.trim(), // fall back to raw text if parsing fails
+  };
 }
 
 function arrayBufferToBase64(buffer) {

@@ -1,10 +1,10 @@
 // D1 helpers. chat_id is the permanent key (Telegram never recycles it),
 // which fixes the portfolio site's broken random-session-per-request issue.
 
-export async function saveMessage(db, chatId, role, content) {
+export async function saveMessage(db, chatId, role, content, viaVoice = false) {
   await db
-    .prepare("INSERT INTO messages (chat_id, role, content, created_at) VALUES (?, ?, ?, ?)")
-    .bind(chatId, role, content, Date.now())
+    .prepare("INSERT INTO messages (chat_id, role, content, via_voice, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(chatId, role, content, viaVoice ? 1 : 0, Date.now())
     .run();
 }
 
@@ -71,26 +71,4 @@ export async function upsertLead(db, chatId, fields) {
 
 export async function markNotified(db, chatId) {
   await db.prepare("UPDATE leads SET notified = 1 WHERE chat_id = ?").bind(chatId).run();
-}
-
-export async function setLanguagePref(db, chatId, lang) {
-  // Ensure a row exists first (a user might /language before their first chat message).
-  const existing = await getLead(db, chatId);
-  if (!existing) {
-    const now = Date.now();
-    await db
-      .prepare(
-        `INSERT INTO leads (chat_id, language, language_pref, notified, created_at, updated_at)
-         VALUES (?, ?, ?, 0, ?, ?)`
-      )
-      .bind(chatId, lang, lang, now, now)
-      .run();
-    return;
-  }
-  await db.prepare("UPDATE leads SET language_pref = ?, updated_at = ? WHERE chat_id = ?").bind(lang, Date.now(), chatId).run();
-}
-
-export async function getLanguagePref(db, chatId) {
-  const lead = await getLead(db, chatId);
-  return lead?.language_pref ?? null;
 }
